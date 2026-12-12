@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body {
+            font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            max-width: 1200px;
+            width: 100%;
+            background: #fff;
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+        }
+        h1 {
+            margin-top: 0;
+            color: #2c3e50;
+            font-size: 24px;
+            border-bottom: 2px solid #3498db;
+            padding-bottom: 12px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            align-items: center;
+            background: #eef2f7;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        select, button {
+            padding: 8px 12px;
+            font-size: 16px;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+        }
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background-color 0.2s;
+        }
+        button:hover {
+            background-color: #2980b9;
+        }
+        button.reset {
+            background-color: #95a5a6;
+        }
+        button.reset:hover {
+            background-color: #7f8c8d;
+        }
+        .result-box {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 28px;
+            background: #e8f8f5;
+            border-left: 5px solid #1abc9c;
+            padding: 15px 20px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+            font-size: 18px;
+            align-items: center;
+        }
+        .result-box .highlight {
+            font-weight: bold;
+            color: #16a085;
+            font-size: 22px;
+        }
+        .time-breakdown {
+            font-size: 14px;
+            color: #555;
+            background: #ffffff;
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: 1px solid #d1e8e2;
+        }
+        .legend {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 12px;
+            font-size: 14px;
+            color: #555;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            display: inline-block;
+            border: 1px solid #fff;
+            box-shadow: 0 0 2px rgba(0,0,0,0.4);
+        }
+        .map-wrapper {
+            position: relative;
+            display: inline-block;
+            border: 2px solid #bdc3c7;
+            border-radius: 8px;
+            overflow: hidden;
+            max-width: 100%;
+        }
+        #campusMap {
+            display: block;
+            max-width: 100%;
+            height: auto;
+        }
+        #routeCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            cursor: pointer;
+        }
+        .dev-tools {
+            margin-top: 15px;
+            font-size: 14px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+
+    <div class="controls">
+        <div class="control-group">
+            <label for="startSelect"><strong>起點：</strong></label>
+            <select id="startSelect">
+                <option value="">-- 請選擇或點擊地圖 --</option>
+            </select>
+            <select id="startFloorSelect" title="起點樓層">
+                {% for f in range(1, max_floors + 1) %}
+                <option value="{{ f }}">{{ f }} 樓</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label for="endSelect"><strong>終點：</strong></label>
+            <select id="endSelect">
+                <option value="">-- 請選擇或點擊地圖 --</option>
+            </select>
+            <select id="endFloorSelect" title="終點樓層">
+                {% for f in range(1, max_floors + 1) %}
+                <option value="{{ f }}">{{ f }} 樓</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <button onclick="calculateRoute()">規劃路線</button>
+        <button class="reset" onclick="resetSelection()">清除重選</button>
+    </div>
+
+    <div class="result-box" id="resultBox">
+        <div>預估平面距離：<span class="highlight" id="distanceText">--</span> 公尺</div>
+        <div>總預估步行時間：<span class="highlight" id="timeText">--</span></div>
+        <div class="time-breakdown" id="breakdownText">
+            (含平面步行與上下樓層時間；單層樓上下約 15 秒)
+        </div>
+    </div>
+
+    <div class="legend">
+        <div class="legend-item"><span class="dot" style="background:#3498db;"></span> 可選建築物中心點</div>
+        <div class="legend-item"><span class="dot" style="background:#2ecc71;"></span> 起點建築</div>
+        <div class="legend-item"><span class="dot" style="background:#e74c3c;"></span> 終點建築</div>
+        <div class="legend-item" id="hoverLabel" style="font-weight:bold; color:#2c3e50; margin-left: auto;"></div>
+    </div>
+
+    <div class="map-wrapper">
+        <img id="campusMap" src="{{ url_for('campusnavigation.static', filename='campus_map.jpg') }}" alt="校園地圖">
+        <canvas id="routeCanvas"></canvas>
+    </div>
+
+    <div class="dev-tools">
+        <label><input type="checkbox" id="coordMode"> 啟用「座標拾取模式」（微調地圖建築物座標用，點擊地圖顯示原始像素 X, Y）</label>
+        <span id="coordOutput" style="margin-left: 15px; font-weight: bold; color: #e74c3c;"></span>
+    </div>
+</div>
+
+<script>
+    const buildings = {{ buildings | tojson }};
+    const img = document.getElementById('campusMap');
+    const canvas = document.getElementById('routeCanvas');
+    const ctx = canvas.getContext('2d');
+    const startSelect = document.getElementById('startSelect');
+    const endSelect = document.getElementById('endSelect');
+    const startFloorSelect = document.getElementById('startFloorSelect');
+    const endFloorSelect = document.getElementById('endFloorSelect');
+    const hoverLabel = document.getElementById('hoverLabel');
+
+    let currentPath = [];
+    let hoveredBuilding = null;
+
+    // 依繁體中文筆畫排序並填入下拉選單
+    function populateSortedDropdowns() {
+        const sortedNames = Object.keys(buildings).sort((a, b) =>
+            a.localeCompare(b, 'zh-Hant-TW', { collation: 'stroke' })
+        );
+
+        sortedNames.forEach(name => {
+            const optStart = document.createElement('option');
+            optStart.value = name;
+            optStart.textContent = name;
+            startSelect.appendChild(optStart);
+
+            const optEnd = document.createElement('option');
+            optEnd.value = name;
+            optEnd.textContent = name;
+            endSelect.appendChild(optEnd);
+        });
+    }
+
+    populateSortedDropdowns();
+
+    function initCanvas() {
+        if (img.clientWidth > 0) {
+            resizeCanvas();
+            drawMarkers();
+        }
+    }
+
+    img.onload = initCanvas;
+    if (img.complete) {
+        initCanvas();
+    }
+    window.onresize = initCanvas;
+
+    function resizeCanvas() {
+        canvas.width = img.clientWidth;
+        canvas.height = img.clientHeight;
+    }
+
+    function getScaleRatio() {
+        return {
+            x: img.clientWidth / img.naturalWidth,
+            y: img.clientHeight / img.naturalHeight
+        };
+    }
+
+    function drawMarkers() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const ratio = getScaleRatio();
+
+        // 1. 繪製規劃出的最短路徑 (僅顯示 1F 戶外路徑)
+        if (currentPath.length > 1) {
+            ctx.beginPath();
+            ctx.strokeStyle = '#e74c3c';
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            currentPath.forEach((pt, idx) => {
+                const cx = pt[0] * ratio.x;
+                const cy = pt[1] * ratio.y;
+                if (idx === 0) ctx.moveTo(cx, cy);
+                else ctx.lineTo(cx, cy);
+            });
+            ctx.stroke();
+        }
+
+        // 2. 繪製所有可點擊的建築物中心點
+        for (const [name, coord] of Object.entries(buildings)) {
+            const cx = coord[0] * ratio.x;
+            const cy = coord[1] * ratio.y;
+
+            let color = '#3498db';
+            let radius = 7;
+            if (name === startSelect.value) {
+                color = '#2ecc71';
+                radius = 10;
+            } else if (name === endSelect.value) {
+                color = '#e74c3c';
+                radius = 10;
+            } else if (name === hoveredBuilding) {
+                color = '#f39c12';
+                radius = 9;
+            }
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+        }
+    }
+
+    canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        const ratio = getScaleRatio();
+
+        let found = null;
+        for (const [name, coord] of Object.entries(buildings)) {
+            const bx = coord[0] * ratio.x;
+            const by = coord[1] * ratio.y;
+            if (Math.hypot(mouseX - bx, mouseY - by) <= 16) {
+                found = name;
+                break;
+            }
+        }
+
+        if (found !== hoveredBuilding) {
+            hoveredBuilding = found;
+            hoverLabel.innerText = found ? `目前指向：${found}` : '';
+            drawMarkers();
+        }
+    });
+
+    canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        const clickY = e.clientY - rect.top;
+        const ratio = getScaleRatio();
+
+        const origX = Math.round(clickX / ratio.x);
+        const origY = Math.round(clickY / ratio.y);
+
+        if (document.getElementById('coordMode').checked) {
+            document.getElementById('coordOutput').innerText = `原始像素座標: (${origX}, ${origY})`;
+            return;
+        }
+
+        let clickedBuilding = null;
+        for (const [name, coord] of Object.entries(buildings)) {
+            const bx = coord[0] * ratio.x;
+            const by = coord[1] * ratio.y;
+            if (Math.hypot(clickX - bx, clickY - by) <= 18) {
+                clickedBuilding = name;
+                break;
+            }
+        }
+
+        if (clickedBuilding) {
+            if (!startSelect.value || (startSelect.value && endSelect.value)) {
+                startSelect.value = clickedBuilding;
+                endSelect.value = '';
+                currentPath = [];
+            } else if (startSelect.value && !endSelect.value) {
+                endSelect.value = clickedBuilding;
+                calculateRoute();
+            }
+            drawMarkers();
+        }
+    });
+
+    // 切換建築或樓層時，若起終點皆已選定則自動重新計算
+    [startSelect, endSelect, startFloorSelect, endFloorSelect].forEach(el => {
+        el.addEventListener('change', () => {
+            if (startSelect.value && endSelect.value) {
+                calculateRoute();
+            } else {
+                currentPath = [];
+                drawMarkers();
+            }
+        });
+    });
+
+    async function calculateRoute() {
+        const start = startSelect.value;
+        const end = endSelect.value;
+        const start_floor = parseInt(startFloorSelect.value, 10);
+        const end_floor = parseInt(endFloorSelect.value, 10);
+
+        if (!start || !end) {
+            alert("請先選擇起點與終點建築物！");
+            return;
+        }
+
+        const response = await fetch("{{ url_for('campusnavigation.calculate_route') }}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ start, end, start_floor, end_floor })
+        });
+
+        const data = await response.json();
+        if (data.error) {
+            alert(data.error);
+            return;
+        }
+
+        document.getElementById('distanceText').innerText = data.distance_m;
+        document.getElementById('timeText').innerText = data.time_text;
+        document.getElementById('breakdownText').innerText =
+            `明細：平面步行 ${data.horizontal_time_text} ＋ 上下樓梯 ${data.vertical_time_text}（共移動 ${data.floors_moved} 層樓）`;
+        currentPath = data.path_coords;
+        drawMarkers();
+    }
+
+    function resetSelection() {
+        startSelect.value = '';
+        endSelect.value = '';
+        startFloorSelect.value = '1';
+        endFloorSelect.value = '1';
+        currentPath = [];
+        document.getElementById('distanceText').innerText = '--';
+        document.getElementById('timeText').innerText = '--';
+        document.getElementById('breakdownText').innerText = '(含平面步行與上下樓層時間；單層樓上下約 15 秒)';
+        drawMarkers();
+    }
+</script>
+
+</body>
+</html>

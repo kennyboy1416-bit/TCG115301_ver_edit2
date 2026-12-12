@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CampusFlow - 校園時空管理與課堂協作平台</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Vue 3 -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    [v-cloak] { display: none; }
+    .heatmap-cell {
+      transition: all 0.15s ease-in-out;
+    }
+    .heatmap-cell:hover {
+      transform: scale(1.12);
+      z-index: 10;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+    }
+    #campus-map {
+      height: 520px;
+      border-radius: 0.75rem;
+      z-index: 1;
+      background-color: #f8fafc;
+    }
+    .new-badge-pulse {
+      animation: pulse-ring 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes pulse-ring {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.85; transform: scale(1.08); }
+    }
+    .gps-pulse-marker {
+      animation: gps-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    @keyframes gps-ping {
+      75%, 100% {
+        transform: scale(2.2);
+        opacity: 0;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen">
+{% raw %}
+  <div id="app" v-cloak class="flex flex-col min-h-screen">
+
+    <!-- Top Navigation Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-50 shadow-sm">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex items-center justify-between h-16">
+          
+          <!-- Logo & Brand -->
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+              <i class="fa-solid fa-graduation-cap text-lg"></i>
+            </div>
+            <div>
+              <span class="font-bold text-xl tracking-tight bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">CampusFlow</span>
+              <span class="hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 bg-blue-50 text-blue-600 rounded-full border border-blue-200">台科大時空協作平台</span>
+            </div>
+          </div>
+
+          <!-- Right Side: User Profile & Simulation Controller -->
+          <div class="flex items-center space-x-3">
+            <!-- Time Simulation Controller (登入後展示) -->
+            <div v-if="currentUser" class="hidden md:flex items-center space-x-2 bg-slate-100 p-1.5 rounded-xl text-xs">
+              <span class="text-slate-500 font-medium px-2">
+                <i class="fa-regular fa-clock mr-1 text-blue-500"></i>{{ simulatedTimeDisplay }}
+              </span>
+              <button @click="simulateTime(2, '08:50')" class="px-2 py-1 bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-600 rounded shadow-xs font-medium transition" title="模擬週二 08:50 (準備上 CS401)">
+                模擬出發
+              </button>
+              <button @click="simulateTime(2, '12:05')" class="px-2 py-1 bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-600 rounded shadow-xs font-medium transition" title="模擬週二 12:05 (趕課 MA 管理大樓)">
+                模擬跨館趕課
+              </button>
+              <button @click="resetTime()" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-600 rounded transition" title="重設為系統時間">
+                <i class="fa-solid fa-rotate-left"></i>
+              </button>
+            </div>
+
+            <!-- Logged-in User Profile & Logout -->
+            <div v-if="currentUser" class="flex items-center gap-2 pl-2 sm:border-l sm:border-slate-200">
+              <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">
+                {{ currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'U' }}
+              </div>
+              <div class="hidden sm:block text-left leading-tight">
+                <div class="font-bold text-xs text-slate-800">{{ currentUser.name }}</div>
+                <div class="text-[10px] text-slate-400 font-mono">{{ currentUser.student_id }}</div>
+              </div>
+              <button @click="logout()" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ml-1" title="登出系統">
+                <i class="fa-solid fa-arrow-right-from-bracket"></i>
+                <span class="hidden sm:inline">登出</span>
+              </button>
+            </div>
+
+            <!-- Not Logged In State Indicator -->
+            <div v-else class="text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1.5">
+              <i class="fa-solid fa-lock text-slate-400"></i>
+              <span>未登入 (請先驗證學號)</span>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Navigation Tabs (需登入後才顯示) -->
+        <nav v-if="currentUser" class="flex space-x-1 sm:space-x-4 border-t border-slate-100 overflow-x-auto py-2 scrollbar-none">
+          <button 
+            v-for="tab in tabs" 
+            :key="tab.id"
+            @click="switchMainTab(tab.id)"
+            :class="[
+              currentTab === tab.id 
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30' 
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100',
+              'px-3.5 py-2 rounded-lg font-medium text-sm whitespace-nowrap flex items-center space-x-2 transition'
+            ]">
+            <i :class="tab.icon"></i>
+            <span>{{ tab.name }}</span>
+            <span v-if="tab.id === 'calendar' && newSyncedEventIds.length > 0" class="ml-1.5 px-1.5 py-0.2 text-[10px] bg-rose-500 text-white font-bold rounded-full animate-bounce">
+              NEW ({{ newSyncedEventIds.length }})
+            </span>
+            <span v-else-if="tab.badge && tab.badge > 0" class="ml-1.5 px-1.5 py-0.5 text-xs bg-amber-500 text-white rounded-full">
+              {{ tab.badge }}
+            </span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Global Toast Alert -->
+    <div v-if="toastMessage" class="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl flex items-center space-x-3 transition transform animate-bounce">
+      <i class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
+      <span class="text-sm font-medium">{{ toastMessage }}</span>
+    </div>
+
+    <!-- Main Content Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+      <!-- ============================================== -->
+      <!-- AUTHENTICATION VIEW (需要登入才能使用系統) -->
+      <!-- ============================================== -->
+      <div v-if="!currentUser" class="max-w-md mx-auto py-8 sm:py-12 space-y-6">
+        
+        <!-- Brand Header -->
+        <div class="text-center space-y-2">
+          <div class="inline-flex w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 items-center justify-center text-white shadow-xl shadow-blue-500/25">
+            <i class="fa-solid fa-graduation-cap text-3xl"></i>
+          </div>
+          <h2 class="text-2xl font-black text-slate-900 tracking-tight">國立臺灣科技大學 CampusFlow</h2>
+          <p class="text-xs text-slate-500">時空感知課表 · 校園動態導航 · 行事曆 · 小組時間媒合</p>
+        </div>
+
+        <!-- Auth Tabs Card -->
+        <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden">
+          
+          <!-- Mode Switcher: 登入 / 註冊 -->
+          <div class="flex border-b border-slate-100 bg-slate-50/70 p-1">
+            <button @click="authMode = 'login'" 
+                    class="flex-1 py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5"
+                    :class="authMode === 'login' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-500 hover:text-slate-800'">
+              <i class="fa-solid fa-right-to-bracket"></i> 學生登入
+            </button>
+            <button @click="authMode = 'register'" 
+                    class="flex-1 py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5"
+                    :class="authMode === 'register' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-500 hover:text-slate-800'">
+              <i class="fa-solid fa-user-plus"></i> 學生註冊
+            </button>
+          </div>
+
+          <div class="p-6 space-y-4">
+            
+            <!-- 1. 學生登入表單 -->
+            <form v-if="authMode === 'login'" @submit.prevent="submitLogin()" class="space-y-4 text-xs">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">學號 (帳號)</label>
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <i class="fa-solid fa-id-card"></i>
+                  </span>
+                  <input v-model="authForm.student_id" type="text" placeholder="例: testA 或 B11015001" required
+                         class="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition font-medium">
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">密碼</label>
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <i class="fa-solid fa-lock"></i>
+                  </span>
+                  <input v-model="authForm.password" type="password" placeholder="預設密碼同為學號" required
+                         class="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition font-medium">
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1">※ 學生帳號密碼預設為其學號</p>
+              </div>
+
+              <div v-if="authError" class="p-2.5 bg-rose-50 text-rose-600 rounded-xl text-xs font-medium border border-rose-100 flex items-center gap-1.5">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span>{{ authError }}</span>
+              </div>
+
+              <button type="submit" :disabled="authLoading"
+                      class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow transition flex items-center justify-center gap-2">
+                <i v-if="authLoading" class="fa-solid fa-spinner fa-spin"></i>
+                <span>{{ authLoading ? '登入驗證中...' : '登入系統' }}</span>
+              </button>
+
+              <!-- 測試人員快速登入區塊 (testA, testB, testC, testD) -->
+              <div class="pt-4 border-t border-slate-100 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-bold text-slate-600 flex items-center gap-1">
+                    <i class="fa-solid fa-bolt text-amber-500"></i> 快速測試人員登入 (名稱與帳密皆同)
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <button v-for="user in ['testA', 'testB', 'testC', 'testD']" :key="user"
+                          type="button" @click="quickLogin(user)"
+                          class="p-2.5 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border border-slate-200/80 rounded-xl text-left transition group">
+                    <div class="font-bold text-xs text-slate-800 group-hover:text-blue-600 flex items-center justify-between">
+                      <span>{{ user }}</span>
+                      <i class="fa-solid fa-arrow-right text-[10px] opacity-0 group-hover:opacity-100 text-blue-600 transition"></i>
+                    </div>
+                    <div class="text-[10px] text-slate-400 font-mono mt-0.5">帳密同為 {{ user }}</div>
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <!-- 2. 學生註冊表單 (密碼預設為其學號) -->
+            <form v-else @submit.prevent="submitRegister()" class="space-y-4 text-xs">
+              <div class="p-3 bg-blue-50/80 rounded-xl border border-blue-100 text-slate-600 text-[11px] space-y-1">
+                <div class="font-bold text-blue-800 flex items-center gap-1">
+                  <i class="fa-solid fa-shield-halved"></i> 學生快速註冊規範
+                </div>
+                <p>註冊時僅需輸入學號，密碼系統自動預設為您的學號（目前暫不提供更改密碼功能）。</p>
+              </div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">學號 (登入帳號) <span class="text-rose-500">*</span></label>
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <i class="fa-solid fa-id-card"></i>
+                  </span>
+                  <input v-model="registerForm.student_id" type="text" placeholder="例: B11015001" required
+                         class="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition font-medium">
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">姓名 / 稱呼 (選填)</label>
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <i class="fa-solid fa-user"></i>
+                  </span>
+                  <input v-model="registerForm.name" type="text" placeholder="若未填寫則系統預設為學號"
+                         class="w-full pl-9 pr-3 py-2.5 border rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition font-medium">
+                </div>
+              </div>
+
+              <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between text-[11px] text-slate-500">
+                <span><i class="fa-solid fa-key text-slate-400 mr-1"></i> 初始密碼設定</span>
+                <span class="font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">自動預設為其學號</span>
+              </div>
+
+              <div v-if="authError" class="p-2.5 bg-rose-50 text-rose-600 rounded-xl text-xs font-medium border border-rose-100 flex items-center gap-1.5">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span>{{ authError }}</span>
+              </div>
+
+              <button type="submit" :disabled="authLoading"
+                      class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow transition flex items-center justify-center gap-2">
+                <i v-if="authLoading" class="fa-solid fa-spinner fa-spin"></i>
+                <span>{{ authLoading ? '註冊處理中...' : '確認註冊並立即登入' }}</span>
+              </button>
+
+              <div class="text-center pt-2 text-slate-500 text-[11px]">
+                已有學生帳號？
+                <button type="button" @click="authMode = 'login'" class="text-blue-600 hover:underline font-bold">點此返回登入</button>
+              </div>
+            </form>
+
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ============================================== -->
+      <!-- APP CONTENT (已登入後展示 5 大核心功能) -->
+      <!-- ============================================== -->
+      <div v-else class="space-y-6">
+
+        <!-- TAB 1: 智慧課表與動態倒數提醒 (橫軸星期、縱軸節次 1~10, A~D) -->
+        <section v-if="currentTab === 'schedule'" class="space-y-6">
+
+        <!-- Dynamic Transit & Next Class Banner -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm relative overflow-hidden">
+          <div class="absolute -right-6 -bottom-6 w-36 h-36 bg-blue-50 rounded-full pointer-events-none opacity-60"></div>
+          
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <!-- Left: Current / Next Class Info -->
+            <div class="space-y-3 flex-1">
+              <div class="flex items-center space-x-3">
+                <span class="px-2.5 py-1 text-xs font-bold uppercase rounded-md tracking-wider"
+                      :class="scheduleInfo.current_course ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'">
+                  <i class="fa-solid fa-circle-dot mr-1 text-[10px] animate-pulse"></i>
+                  {{ scheduleInfo.current_course ? '現正上課中' : '下一堂課準備' }}
+                </span>
+                <span class="text-xs text-slate-500 font-medium">
+                  {{ getDayName(simulatedDay) }} · {{ simulatedTime }}
+                </span>
+              </div>
+
+              <div v-if="scheduleInfo.next_course">
+                <h2 class="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                  {{ scheduleInfo.next_course.name }}
+                  <span class="text-sm font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                    {{ scheduleInfo.next_course.course_code }}
+                  </span>
+                </h2>
+                <p class="text-sm text-slate-600 mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span><i class="fa-solid fa-chalkboard-user mr-1.5 text-blue-500"></i>{{ scheduleInfo.next_course.instructor }}</span>
+                  <span><i class="fa-solid fa-location-dot mr-1.5 text-red-500"></i>{{ scheduleInfo.next_course.building_name }} {{ scheduleInfo.next_course.classroom }} ({{ scheduleInfo.next_course.floor }} 樓)</span>
+                  <span><i class="fa-regular fa-clock mr-1.5 text-amber-500"></i>{{ scheduleInfo.next_course.start_time }} - {{ scheduleInfo.next_course.end_time }}</span>
+                </p>
+              </div>
+              <div v-else class="text-slate-500 py-2">
+                <p class="font-medium">🎉 今日後續已無排課！好好享受休息時光～</p>
+              </div>
+
+              <!-- Transit Buffer Status Badge -->
+              <div v-if="scheduleInfo.transit_info" class="pt-2">
+                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm font-medium"
+                     :class="{
+                       'bg-emerald-50 border-emerald-200 text-emerald-800': scheduleInfo.transit_info.status_light === 'green',
+                       'bg-amber-50 border-amber-200 text-amber-800': scheduleInfo.transit_info.status_light === 'yellow',
+                       'bg-rose-50 border-rose-200 text-rose-800': scheduleInfo.transit_info.status_light === 'red'
+                     }">
+                  <span class="relative flex h-3 w-3">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+                          :class="{
+                            'bg-emerald-400': scheduleInfo.transit_info.status_light === 'green',
+                            'bg-amber-400': scheduleInfo.transit_info.status_light === 'yellow',
+                            'bg-rose-400': scheduleInfo.transit_info.status_light === 'red'
+                          }"></span>
+                    <span class="relative inline-flex rounded-full h-3 w-3"
+                          :class="{
+                            'bg-emerald-500': scheduleInfo.transit_info.status_light === 'green',
+                            'bg-amber-500': scheduleInfo.transit_info.status_light === 'yellow',
+                            'bg-rose-500': scheduleInfo.transit_info.status_light === 'red'
+                          }"></span>
+                  </span>
+                  <span>{{ scheduleInfo.transit_info.risk_text }}</span>
+                  <span class="text-xs opacity-75">(步行 {{ scheduleInfo.transit_info.walk_time_mins }}m + 樓層 {{ scheduleInfo.transit_info.vertical_time_mins }}m)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Countdown Block -->
+            <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-5 md:w-72 flex flex-col justify-center items-center text-center shadow-lg">
+              <span class="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-1">
+                {{ scheduleInfo.next_course ? '距離下一堂上課' : '課表狀態' }}
+              </span>
+              <div class="text-3xl font-black tracking-tight text-white my-1 font-mono">
+                {{ formattedCountdown }}
+              </div>
+              <p class="text-xs text-slate-400 mt-1">
+                {{ scheduleInfo.transit_info ? '預估位移耗時 ' + scheduleInfo.transit_info.total_est_mins + ' 分鐘' : '無須移動' }}
+              </p>
+              <button @click="switchMainTab('navigation')" class="mt-3 text-xs bg-blue-600 hover:bg-blue-500 text-white font-medium px-3 py-1.5 rounded-lg transition flex items-center gap-1.5">
+                <i class="fa-solid fa-map-location-dot"></i> 開啟校園導航
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Course Catalog Quick Search & Add -->
+        <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <i class="fa-solid fa-magnifying-glass text-blue-600"></i> 搜尋課程並一鍵加入課表
+              </h3>
+              <p class="text-xs text-slate-500">輸入課程名稱、課程代碼或授課教師，即可查找課程資訊並直接排入週課表</p>
+            </div>
+            <span v-if="catalogSearched" class="text-xs text-slate-500 font-medium">
+              <template v-if="catalogBrowseAll && !catalogQuery">
+                目前顯示全部 <strong class="text-blue-600">{{ catalogTotal }}</strong> 筆課程
+              </template>
+              <template v-else>
+                共找到 <strong class="text-blue-600">{{ catalogTotal }}</strong> 筆課程{{ catalogTotal > catalogResults.length ? '（顯示前 ' + catalogResults.length + ' 筆）' : '' }}
+              </template>
+            </span>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-2">
+            <div class="relative flex-1">
+              <span class="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                <i class="fa-solid fa-book-open"></i>
+              </span>
+              <input
+                v-model="catalogQuery"
+                @input="onCatalogSearchInput()"
+                @keyup.enter="searchCatalog()"
+                type="text"
+                placeholder="輸入課程名稱、代碼或教師（例：計算機語言、化學、Python）"
+                class="w-full pl-10 pr-4 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition">
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button @click="searchCatalog()" :disabled="catalogLoading" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5">
+                <i :class="catalogLoading && !catalogBrowseAll ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-magnifying-glass'"></i>
+                <span>搜尋</span>
+              </button>
+              <button @click="toggleBrowseAllCatalog()" :disabled="catalogLoading"
+                      class="px-4 py-2.5 text-sm font-semibold rounded-xl border transition flex items-center gap-1.5 whitespace-nowrap"
+                      :class="catalogBrowseAll && catalogSearched ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'">
+                <i :class="catalogLoading && catalogBrowseAll ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-list-ul'"></i>
+                <span>{{ catalogBrowseAll && catalogSearched ? '收合全部課程' : '瀏覽所有課程' }}</span>
+              </button>
+              <button v-if="catalogQuery || catalogSearched" @click="clearCatalogSearch()" class="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-xl transition">
+                清除
+              </button>
+            </div>
+          </div>
+
+          <!-- Search Results List -->
+          <div v-if="catalogSearched" class="border border-slate-200 rounded-xl overflow-hidden">
+            <div v-if="catalogResults.length === 0" class="py-8 text-center text-xs text-slate-400 bg-slate-50/50">
+              找不到符合「{{ catalogQuery }}」的課程，請試試其他關鍵字。
+            </div>
+            <div v-else :class="catalogBrowseAll ? 'max-h-96' : 'max-h-72'" class="overflow-y-auto divide-y divide-slate-100">
+              <div v-for="item in catalogResults" :key="item.course_code" class="p-3.5 hover:bg-slate-50/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="space-y-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ backgroundColor: item.color }"></span>
+                    <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">{{ item.course_code }}</span>
+                    <span class="font-bold text-sm text-slate-900">{{ item.name }}</span>
+                    <span v-if="item.instructor" class="text-xs text-slate-500">
+                      <i class="fa-solid fa-chalkboard-user mr-1 text-blue-500"></i>{{ item.instructor }}
+                    </span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 pl-4">
+                    <span><i class="fa-solid fa-location-dot text-rose-500 mr-1"></i>{{ item.classroom_summary }}</span>
+                    <span><i class="fa-regular fa-clock text-amber-500 mr-1"></i>{{ item.periods_summary }} · {{ item.time_summary }}</span>
+                  </div>
+                </div>
+
+                <div class="shrink-0 flex items-center justify-end">
+                  <span v-if="!item.has_schedule" class="px-3 py-1.5 bg-slate-100 text-slate-500 text-xs font-semibold rounded-xl">
+                    無固定節次
+                  </span>
+                  <span v-else-if="isCourseInSchedule(item.course_code)" class="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-xl flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-check"></i> 已在課表中
+                  </span>
+                  <button v-else @click="addCourseFromCatalog(item)" :disabled="addingCatalogCode === item.course_code" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5">
+                    <i :class="addingCatalogCode === item.course_code ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-plus'"></i>
+                    <span>{{ addingCatalogCode === item.course_code ? '加入中...' : '加入課表' }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Weekly Timetable Grid Header & Controls -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">週課表矩陣 (橫軸星期 × 縱軸節次時間)</h3>
+            <p class="text-xs text-slate-500">標準節次 1~10 及 A~D 夜間時段，支援單堂點擊查看與刪除</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button @click="showWeekend = !showWeekend" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition">
+              {{ showWeekend ? '隱藏週末' : '顯示週末' }}
+            </button>
+            <button @click="openAddCourseModal()" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs transition flex items-center gap-2">
+              <i class="fa-solid fa-plus"></i> 新增課程
+            </button>
+          </div>
+        </div>
+
+        <!-- Timetable 2D Matrix Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left">
+              <thead>
+                <tr class="bg-slate-100/80 border-b border-slate-200 text-slate-700 text-xs font-bold">
+                  <th class="py-3 px-3 w-32 border-r border-slate-200 text-center">節次 / 時間</th>
+                  <th v-for="d in visibleDays" :key="d" 
+                      class="py-3 px-3 text-center border-r border-slate-200"
+                      :class="simulatedDay === d ? 'bg-blue-50 text-blue-700 font-extrabold' : ''">
+                    <span class="text-sm">{{ getDayName(d) }}</span>
+                    <span v-if="simulatedDay === d" class="ml-1 text-[10px] bg-blue-600 text-white px-1.5 py-0.2 rounded-full">今天</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 text-xs">
+                <tr v-for="p in periods" :key="p.id" class="hover:bg-slate-50/50 transition">
+                  <td class="py-2.5 px-3 border-r border-slate-200 bg-slate-50/60 text-center select-none">
+                    <div class="font-bold text-slate-800 text-xs">{{ p.name }}</div>
+                    <div class="font-mono text-[11px] text-slate-400 mt-0.5">{{ p.start }} ~ {{ p.end }}</div>
+                  </td>
+                  <td v-for="d in visibleDays" :key="d" class="p-1.5 border-r border-slate-200 align-top relative min-w-[130px]">
+                    <div v-for="c in getCoursesForPeriodAndDay(p, d)" :key="c.slot_id ? (c.slot_id + '-' + p.id) : (c.id + '-' + p.id)"
+                         class="p-2 rounded-xl border border-l-4 shadow-xs transition hover:shadow-md cursor-pointer group mb-1.5"
+                         :style="{ borderLeftColor: c.color, backgroundColor: c.color + '12' }">
+                      <div class="flex items-start justify-between">
+                        <span class="font-bold text-[11px] text-slate-800 tracking-tight">{{ c.course_code }}</span>
+                        <button @click.stop="confirmDeleteCourse(c)" class="opacity-30 group-hover:opacity-100 text-rose-500 hover:text-rose-700 transition p-0.5 rounded" title="刪除此課程">
+                          <i class="fa-solid fa-trash-can text-xs"></i>
+                        </button>
+                      </div>
+                      <div class="font-bold text-xs text-slate-900 mt-1 line-clamp-2">{{ c.name }}</div>
+                      <div class="mt-1.5 text-[11px] text-slate-600 flex items-center justify-between">
+                        <span><i class="fa-solid fa-location-dot text-slate-400 mr-1"></i>{{ c.classroom }}</span>
+                        <span class="bg-white/90 px-1 py-0.2 rounded border border-slate-200 font-mono">{{ c.floor }}F</span>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- ============================================== -->
+      <!-- TAB 2: 校園空間與即時定位導航 (v-show 避免地圖消失 + 即時定位) -->
+      <!-- ============================================== -->
+      <section v-show="currentTab === 'navigation'" class="space-y-6" id="campusnavigation-area">
+        <!-- 兆凱(Kenny)修改  -->
+
+      </section>
+
+      <!-- ============================================== -->
+      <!-- TAB 3: 個人整合行事曆與衝突預警 -->
+      <!-- ============================================== -->
+      <section v-if="currentTab === 'calendar'" class="space-y-6">
+
+        <div v-if="calendarConflicts.length > 0" class="space-y-2">
+          <div v-for="(cf, idx) in calendarConflicts" :key="idx" class="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start gap-3 shadow-xs">
+            <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div class="flex-1">
+              <h4 class="text-sm font-bold text-amber-900">自動偵測到行程時空衝突</h4>
+              <p class="text-xs text-amber-800 mt-0.5">{{ cf.message }}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Header & Action Buttons -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">個人整合時間軸</h3>
+            <p class="text-xs text-slate-500">集合課表、作業死線、小組會議與個人待辦於單一時鐘軸</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button @click="setCalendarFilter('active')" 
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+                    :class="calendarFilter === 'active' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white border text-slate-600 hover:bg-slate-50'">
+              <i class="fa-solid fa-list-ul mr-1"></i> 全部行程 ({{ calendarCounts.active }})
+            </button>
+            <button @click="setCalendarFilter('completed')" 
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+                    :class="calendarFilter === 'completed' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white border text-slate-600 hover:bg-slate-50'">
+              <i class="fa-solid fa-circle-check mr-1 text-emerald-500"></i> 完成清單 ({{ calendarCounts.completed }})
+            </button>
+            <button @click="setCalendarFilter('deleted')" 
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+                    :class="calendarFilter === 'deleted' ? 'bg-rose-600 text-white shadow-xs' : 'bg-white border text-slate-600 hover:bg-slate-50'">
+              <i class="fa-solid fa-trash-can mr-1 text-rose-500"></i> 刪除清單 ({{ calendarCounts.deleted }})
+            </button>
+
+            <button @click="showAddEventModal = true" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5 ml-2">
+              <i class="fa-solid fa-plus"></i> 新增行程
+            </button>
+          </div>
+        </div>
+
+        <!-- Event Cards Timeline -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div 
+            v-for="ev in calendarEvents" 
+            :key="ev.id" 
+            class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between transition hover:shadow-md relative overflow-hidden"
+            :class="{ 'opacity-60 bg-slate-50': ev.is_completed && calendarFilter !== 'completed', 'border-rose-400 ring-2 ring-rose-200': isEventNew(ev.id) }">
+            
+            <div v-if="isEventNew(ev.id)" class="absolute top-0 right-0 bg-rose-500 text-white text-[10px] font-black px-2.5 py-0.5 rounded-bl-xl shadow-xs new-badge-pulse flex items-center gap-1">
+              <i class="fa-solid fa-sparkles"></i> NEW
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold px-2 py-0.5 rounded-full"
+                      :class="{
+                        'bg-blue-100 text-blue-700': ev.event_type === 'course',
+                        'bg-rose-100 text-rose-700': ev.event_type === 'assignment',
+                        'bg-purple-100 text-purple-700': ev.event_type === 'exam',
+                        'bg-amber-100 text-amber-700': ev.event_type === 'group_meeting',
+                        'bg-slate-100 text-slate-700': ev.event_type === 'personal',
+                      }">
+                  {{ getEventTypeLabel(ev.event_type) }}
+                </span>
+                <span class="text-xs text-slate-400 font-mono">{{ ev.course_code || '個人事項' }}</span>
+              </div>
+
+              <h4 class="font-bold text-base text-slate-900" :class="{ 'line-through': ev.is_completed }">
+                {{ ev.title }}
+              </h4>
+
+              <div class="mt-3 space-y-1.5 text-xs text-slate-600">
+                <div class="flex items-center gap-2">
+                  <i class="fa-regular fa-calendar text-blue-500 w-3.5"></i>
+                  <span>{{ formatEventDateTime(ev.start_time) }}</span>
+                </div>
+                <div v-if="ev.location" class="flex items-center gap-2">
+                  <i class="fa-solid fa-location-dot text-rose-500 w-3.5"></i>
+                  <span>{{ ev.location }}</span>
+                </div>
+                <div v-if="ev.notes" class="text-slate-500 pt-1 italic text-[11px]">
+                  "{{ ev.notes }}"
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Buttons Footer -->
+            <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+              <template v-if="calendarFilter !== 'deleted'">
+                <button @click="toggleEventComplete(ev)" class="px-2.5 py-1 text-xs font-semibold rounded-lg border transition flex items-center gap-1.5"
+                        :class="ev.is_completed ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'">
+                  <i :class="ev.is_completed ? 'fa-solid fa-circle-check text-emerald-500' : 'fa-regular fa-circle'"></i>
+                  {{ ev.is_completed ? '已完成' : '標記完成' }}
+                </button>
+                <button @click="deleteEvent(ev)" class="px-2 py-1 text-xs text-slate-400 hover:text-rose-600 transition flex items-center gap-1" title="移至刪除清單">
+                  <i class="fa-solid fa-trash-can"></i> 刪除
+                </button>
+              </template>
+
+              <template v-else>
+                <button @click="restoreEvent(ev)" class="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition flex items-center gap-1">
+                  <i class="fa-solid fa-rotate-left"></i> 復原
+                </button>
+                <button @click="permanentlyDeleteEvent(ev)" class="px-2.5 py-1 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 rounded-lg hover:bg-rose-100 transition flex items-center gap-1">
+                  <i class="fa-solid fa-xmark"></i> 永久刪除
+                </button>
+              </template>
+            </div>
+
+          </div>
+
+          <div v-if="calendarEvents.length === 0" class="col-span-full py-16 text-center text-slate-400 bg-white rounded-2xl border border-dashed">
+            <i class="fa-regular fa-calendar-xmark text-3xl mb-2 text-slate-300"></i>
+            <p class="text-sm font-medium">目前此清單尚無任何行程記錄</p>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- ============================================== -->
+      <!-- TAB 4: 課堂社群與全校討論區 (含 Q&A 回覆功能) -->
+      <!-- ============================================== -->
+      <section v-if="currentTab === 'forum'" class="space-y-6">
+
+        <!-- Course Selector Bar -->
+        <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-center space-x-3">
+            <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">切換討論看板：</label>
+            <select v-model="currentCourseCode" @change="loadForumPosts()" class="font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-sm focus:outline-blue-500">
+              <option value="CAMPUS_ALL">🏛️ 全校綜合交流討論區 (全校看板)</option>
+              <option value="CS401">CS401 雲端服務應用導論</option>
+              <option value="CS305">CS305 演算法與進階結構</option>
+              <option value="CS204">CS204 作業系統設計實務</option>
+              <option value="IM310">IM310 軟體工程與敏捷開發</option>
+            </select>
+          </div>
+          <button @click="showAddPostModal = true" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-pen-to-square"></i> 我要匿名發問 / 發布
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+          <!-- Left: Pinned Announcements -->
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <i class="fa-solid fa-thumbtack text-rose-500"></i> 精華置頂區 (作業/考試/公告)
+              </h3>
+              <span class="text-xs text-slate-400">一鍵同步至行事曆</span>
+            </div>
+
+            <div class="space-y-3">
+              <div v-for="post in forumPinned" :key="post.id" class="bg-gradient-to-br from-white to-blue-50/40 rounded-2xl p-4 border border-blue-200/70 shadow-xs space-y-3">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">{{ post.author_alias }}</span>
+                  <span class="text-slate-400">{{ post.created_at }}</span>
+                </div>
+                <h4 class="font-bold text-slate-900 text-sm">{{ post.title }}</h4>
+                <p class="text-xs text-slate-600 leading-relaxed">{{ post.content }}</p>
+
+                <div v-if="post.event_payload" class="pt-2 border-t border-blue-100 flex items-center justify-between">
+                  <span class="text-[11px] text-blue-600 font-medium"><i class="fa-regular fa-calendar-check mr-1"></i>含結構化時空數據</span>
+                  <button @click="syncToCalendar(post)" class="text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg shadow-xs transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-arrow-down"></i> 一鍵同步行事曆
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="forumPinned.length === 0" class="text-center py-8 text-xs text-slate-400 bg-white rounded-xl border border-dashed">
+                目前尚無置頂公告
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Live Anonymous Q&A (支援展開查看回覆與匿名回覆) -->
+          <div class="lg:col-span-2 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <i class="fa-solid fa-comments text-blue-600"></i> 即時匿名 Q&A 提問區
+              </h3>
+              <span class="text-xs text-slate-400">高讚問題推頂 · 支援多層回覆討論</span>
+            </div>
+
+            <div class="space-y-4">
+              <div v-for="post in forumQA" :key="post.id" class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-3 transition hover:border-slate-300">
+                <div class="flex items-start gap-4">
+                  <!-- Upvote Column -->
+                  <button @click="upvotePost(post)" class="flex flex-col items-center justify-center w-12 py-2.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50 text-slate-600 hover:text-blue-600 transition shrink-0">
+                    <i class="fa-solid fa-chevron-up text-sm"></i>
+                    <span class="text-xs font-bold mt-1">{{ post.upvotes }}</span>
+                  </button>
+
+                  <!-- Post Body -->
+                  <div class="flex-1 space-y-1.5">
+                    <div class="flex items-center justify-between text-xs">
+                      <div class="flex items-center gap-2">
+                        <span class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 text-[11px]">
+                          <i class="fa-solid fa-user-secret"></i>
+                        </span>
+                        <span class="font-bold text-slate-700">{{ post.author_alias }}</span>
+                      </div>
+                      <span class="text-slate-400 font-mono">{{ post.created_at }}</span>
+                    </div>
+
+                    <h4 class="font-bold text-base text-slate-900">{{ post.title }}</h4>
+                    <p class="text-sm text-slate-600 leading-relaxed">{{ post.content }}</p>
+
+                    <!-- Reply Trigger Button -->
+                    <div class="pt-2 flex items-center gap-4 text-xs font-semibold text-slate-500">
+                      <button @click="toggleReplies(post.id)" class="hover:text-blue-600 flex items-center gap-1.5 transition">
+                        <i class="fa-regular fa-comment-dots text-blue-500"></i>
+                        <span>{{ post.reply_count || 0 }} 則回覆</span>
+                        <i :class="expandedPostIds.includes(post.id) ? 'fa-solid fa-chevron-up' : 'fa-solid fa-chevron-down'" class="text-[10px]"></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Collapsible Replies Section -->
+                <div v-if="expandedPostIds.includes(post.id)" class="ml-16 pt-3 border-t border-slate-100 space-y-3">
+                  <!-- Replies List -->
+                  <div v-for="reply in post.replies" :key="reply.id" class="bg-slate-50 p-3 rounded-xl space-y-1 text-xs">
+                    <div class="flex items-center justify-between text-slate-500">
+                      <span class="font-bold text-slate-700 flex items-center gap-1.5">
+                        <i class="fa-solid fa-reply text-slate-400 text-[10px]"></i> {{ reply.author_alias }}
+                      </span>
+                      <span class="font-mono text-[11px]">{{ reply.created_at }}</span>
+                    </div>
+                    <p class="text-slate-700 text-xs leading-relaxed pl-4">{{ reply.content }}</p>
+                  </div>
+
+                  <!-- Reply Input Form -->
+                  <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2 text-xs">
+                    <div class="flex items-center gap-2">
+                      <input v-model="replyForms[post.id].author_alias" placeholder="匿名代稱 (例: 匿名小鹿)" class="w-40 border rounded-lg px-2.5 py-1 bg-white">
+                      <span class="text-slate-400 text-[11px]">支援匿名發言與助教回覆</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <input v-model="replyForms[post.id].content" @keyup.enter="submitReply(post.id)" placeholder="寫下您的回覆與討論..." class="flex-1 border rounded-lg px-3 py-1.5 bg-white">
+                      <button @click="submitReply(post.id)" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition shrink-0">
+                        發送
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              <div v-if="forumQA.length === 0" class="text-center py-12 text-xs text-slate-400 bg-white rounded-xl border border-dashed">
+                尚無提問，快成為第一個匿名發問的人吧！
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </section>
+
+      <!-- ============================================== -->
+      <!-- TAB 5: 小組共同空閒時間媒合器 (14節次 + 連續色階 + 退出小組) -->
+      <!-- ============================================== -->
+      <section v-if="currentTab === 'matcher'" class="space-y-6">
+
+        <!-- Top Switcher: 個人時間 vs 小組介面 -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-3">
+          <div class="flex items-center space-x-2 bg-slate-100 p-1.5 rounded-xl">
+            <button @click="matcherSubTab = 'personal'" 
+                    class="px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
+                    :class="matcherSubTab === 'personal' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'">
+              <i class="fa-solid fa-user-clock"></i> 個人時間 (14 節次空閒與遮罩)
+            </button>
+            <button @click="matcherSubTab = 'group'" 
+                    class="px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
+                    :class="matcherSubTab === 'group' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'">
+              <i class="fa-solid fa-users"></i> 小組協作 (色階熱力圖與媒合)
+            </button>
+          </div>
+
+          <!-- 小組模式專屬控制項 (切換小組、創建小組、退出小組) -->
+          <div v-if="matcherSubTab === 'group'" class="flex flex-wrap items-center gap-2">
+            <!-- 選擇不同小組選單 -->
+            <select v-if="groups.length > 0 && currentGroup" v-model="selectedGroupId" @change="switchGroup()" class="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 focus:outline-blue-500">
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }} ({{ g.course_code }})</option>
+            </select>
+            <!-- 創建小組按鈕 -->
+            <button @click="openCreateGroupModal()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition flex items-center gap-1.5">
+              <i class="fa-solid fa-plus"></i> 創建小組
+            </button>
+            <!-- 退出小組按鈕 -->
+            <button v-if="groups.length > 0 && currentGroup" @click="confirmLeaveGroup()" class="px-3 py-1.5 bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-semibold transition flex items-center gap-1.5" title="退出當前選定之小組">
+              <i class="fa-solid fa-arrow-right-from-bracket"></i> 退出小組
+            </button>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- SUB-VIEW 1: 個人時間設定介面 (14 節次) -->
+        <!-- ========================================== -->
+        <div v-if="matcherSubTab === 'personal'" class="space-y-6">
+          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 class="text-base font-bold text-slate-900">我的每週 14 節次空閒時間網格</h3>
+                <p class="text-xs text-slate-500">對應課表 1~10 節與 A~D 夜間時段，點擊格子可自由切換「有空」或「私人忙碌遮罩」</p>
+              </div>
+              <div class="flex items-center gap-3 text-xs">
+                <span class="flex items-center gap-1"><span class="w-3.5 h-3.5 rounded bg-emerald-500 inline-block"></span> 我有空</span>
+                <span class="flex items-center gap-1"><span class="w-3.5 h-3.5 rounded bg-blue-500 inline-block"></span> 固定課堂 (鎖定忙碌)</span>
+                <span class="flex items-center gap-1"><span class="w-3.5 h-3.5 rounded bg-slate-300 inline-block"></span> 私人忙碌 (遮罩)</span>
+              </div>
+            </div>
+
+            <!-- Personal Availability Grid Table (週一至週日 x 14 節次) -->
+            <div class="overflow-x-auto">
+              <table class="w-full border-collapse text-xs">
+                <thead>
+                  <tr class="border-b border-slate-200 text-slate-500 font-bold bg-slate-50/50">
+                    <th class="py-2.5 px-3 text-left w-36">節次 / 時間</th>
+                    <th v-for="d in [1, 2, 3, 4, 5, 6, 7]" :key="d" class="py-2.5 px-2 text-center">
+                      {{ getDayName(d) }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  <tr v-for="row in personalGrid" :key="row.slot_index" class="hover:bg-slate-50/60">
+                    <td class="py-2 px-3 text-slate-700 whitespace-nowrap">
+                      <span class="font-bold text-xs">{{ row.period_name }}</span>
+                      <span class="font-mono text-[11px] text-slate-400 block">{{ row.start_time }}~{{ row.end_time }}</span>
+                    </td>
+                    <td v-for="d in [1, 2, 3, 4, 5, 6, 7]" :key="d" class="p-1 text-center">
+                      <button 
+                        @click="togglePersonalSlot(d, row.slot_index, row.days[d])"
+                        class="heatmap-cell w-full h-8 rounded-lg font-semibold text-[10px] flex items-center justify-center transition"
+                        :class="{
+                          'bg-emerald-500 text-white shadow-xs': row.days[d].is_free && !row.days[d].is_course,
+                          'bg-blue-500 text-white': row.days[d].is_course,
+                          'bg-slate-200 text-slate-600': !row.days[d].is_free && !row.days[d].is_course
+                        }">
+                        {{ row.days[d].is_course ? '課堂' : (row.days[d].is_free ? '有空' : '私忙') }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- SUB-VIEW 2: 小組協作介面 (連續色階 100% 綠 ~ 0% 紅) -->
+        <!-- ========================================== -->
+        <div v-if="matcherSubTab === 'group'" class="space-y-6">
+
+          <!-- 待處理小組邀請橫幅 -->
+          <div v-if="pendingInvitations.length > 0" class="space-y-2">
+            <div v-for="inv in pendingInvitations" :key="inv.id" class="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 p-4 rounded-2xl flex items-center justify-between shadow-xs">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <i class="fa-solid fa-envelope-open-text"></i>
+                </div>
+                <div>
+                  <h4 class="text-sm font-bold text-blue-900">收到小組分組邀請：『{{ inv.name }}』</h4>
+                  <p class="text-xs text-blue-700">邀請人：{{ inv.invited_by || '小組組長' }} · 所屬課程：{{ inv.course_code }}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button @click="respondInvitation(inv.id, 'accept')" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1">
+                  <i class="fa-solid fa-check"></i> 接受邀請
+                </button>
+                <button @click="respondInvitation(inv.id, 'reject')" class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1">
+                  <i class="fa-solid fa-xmark"></i> 婉拒
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 若未加入任何小組，顯示友善空狀態卡片 -->
+          <div v-if="!currentGroup || groups.length === 0" class="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center space-y-4 shadow-xs">
+            <div class="w-16 h-16 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center text-2xl">
+              <i class="fa-solid fa-users-slash"></i>
+            </div>
+            <div>
+              <h4 class="font-bold text-slate-800 text-base">目前未加入任何小組</h4>
+              <p class="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                您目前沒有參與任何小組。您可以點擊下方「創建新小組」並寄送邀請給同學，或等待其他組長寄送加入邀請。
+              </p>
+            </div>
+            <button @click="openCreateGroupModal()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition inline-flex items-center gap-1.5">
+              <i class="fa-solid fa-plus-circle"></i> 立即創建新小組
+            </button>
+          </div>
+
+          <!-- 已有選定小組時展示協作內容 -->
+          <div v-else class="space-y-6">
+
+            <!-- Group Header & Privacy Shield Banner -->
+            <div class="bg-gradient-to-r from-blue-900 to-indigo-900 text-white rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div class="space-y-2">
+              <div class="flex items-center gap-2">
+                <span class="bg-blue-800 text-blue-200 text-xs font-bold px-2 py-0.5 rounded">
+                  {{ currentGroup.course_code }}
+                </span>
+                <h2 class="text-xl font-bold">{{ currentGroup.name }}</h2>
+              </div>
+              <p class="text-xs text-blue-200 flex items-center gap-2">
+                <i class="fa-solid fa-shield-halved text-emerald-400"></i>
+                <strong>隱私安全遮罩保護中：</strong>依組內成員人數動態演算連續色階熱力圖，絕不洩漏具體行程名稱。
+              </p>
+              <div class="flex items-center gap-2 text-xs text-slate-300 pt-1">
+                <span>現有成員 ({{ currentGroup.member_count }} 人)：</span>
+                <span v-for="m in currentGroup.members" :key="m.id" class="bg-white/10 px-2 py-0.5 rounded-full text-white text-[11px]">
+                  {{ m.member_name }}
+                </span>
+              </div>
+            </div>
+
+            <!-- Color Gradient Bar Legend (連續色階圖例) -->
+            <div class="bg-white/10 p-3.5 rounded-xl border border-white/20 text-xs space-y-2 shrink-0">
+              <span class="font-bold text-white block">熱力圖連續色階圖例 (0% ~ 100%)：</span>
+              <!-- Gradient Bar -->
+              <div class="w-56 h-3.5 rounded-full bg-gradient-to-r from-red-500 via-yellow-400 to-emerald-500 shadow-inner"></div>
+              <div class="flex items-center justify-between text-[11px] text-slate-200 font-mono font-bold">
+                <span>🔴 0% 衝堂</span>
+                <span>🟡 50% 半數</span>
+                <span>🟢 100% 全到</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top Recommended Slots Card -->
+          <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <i class="fa-solid fa-wand-magic-sparkles text-amber-500"></i> 智能推薦最佳開會節次 (依人數最高比率推薦)
+              </h3>
+              <span class="text-xs text-slate-400">點擊即可一鍵寫入全體組員行事曆</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div 
+                v-for="(rec, idx) in groupHeatmap.recommendations.slice(0, 3)" 
+                :key="idx"
+                class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 transition flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded">推薦 {{ idx + 1 }}</span>
+                    <span class="font-bold text-slate-900 text-sm">{{ rec.day_name }}</span>
+                  </div>
+                  <div class="text-xs text-slate-700 font-semibold mt-1">
+                    {{ rec.time_label }}
+                  </div>
+                  <div class="text-[11px] text-emerald-700 font-bold mt-0.5">
+                    到齊率：{{ rec.available_ratio }}
+                  </div>
+                </div>
+                <button @click="confirmMeeting(rec)" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-xs transition shrink-0">
+                  一鍵定案
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Weekly Availability Heatmap Grid (14 節次 x 週一至週日) -->
+          <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-base font-bold text-slate-900">共同空閒時段熱力圖週曆 (14 個標準節次)</h3>
+                <p class="text-xs text-slate-500">
+                  即時自動整合全體組員「課堂時段」與「私人忙碌」，依空閒比例呈現綠色 (100%) 至紅色 (0%) 連續色階，點擊可切換個人遮罩
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-mono">
+                <span>時段：1~10 節、A~D 節</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block"></span> 藍點: 您的課堂 (鎖定忙碌)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-700 inline-block"></span> 黑點: 您的私人遮罩</span>
+              </div>
+            </div>
+
+            <!-- Heatmap Table -->
+            <div class="overflow-x-auto">
+              <table class="w-full border-collapse text-xs">
+                <thead>
+                  <tr class="border-b border-slate-200 text-slate-500 font-bold bg-slate-50/50">
+                    <th class="py-2.5 px-3 text-left w-36">節次 / 時間</th>
+                    <th v-for="d in [1, 2, 3, 4, 5, 6, 7]" :key="d" class="py-2.5 px-2 text-center">
+                      {{ getDayName(d) }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  <tr v-for="row in groupHeatmap.matrix" :key="row.slot_index" class="hover:bg-slate-50/60">
+                    <td class="py-2 px-3 text-slate-700 whitespace-nowrap">
+                      <span class="font-bold text-xs">{{ row.period_name }}</span>
+                      <span class="font-mono text-[11px] text-slate-400 block">{{ row.start_time }}~{{ row.end_time }}</span>
+                    </td>
+                    <td v-for="d in [1, 2, 3, 4, 5, 6, 7]" :key="d" class="p-1 text-center">
+                      <!-- 動態連續色階 Cell -->
+                      <button 
+                        @click="toggleMySlot(d, row.slot_index, row.days[d])"
+                        class="heatmap-cell w-full h-8 rounded-lg font-bold text-[11px] flex items-center justify-center transition shadow-2xs relative cursor-pointer"
+                        :style="{
+                          backgroundColor: getHeatmapBgColor(row.days[d].ratio),
+                          color: getHeatmapTextColor(row.days[d].ratio)
+                        }"
+                        :title="getHeatmapCellTooltip(d, row, row.days[d])">
+                        <span>{{ row.days[d].available_count }}/{{ row.days[d].total_members }}</span>
+                        <!-- 自己的狀態指示標記 (如果是固定課堂顯示藍色小圓點，若為私人遮罩顯示深色小圓點) -->
+                        <span v-if="row.days[d].my_is_course" class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-blue-300 ring-1 ring-blue-700" title="您在此節次有固定課堂"></span>
+                        <span v-else-if="!row.days[d].my_is_free" class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-slate-800 ring-1 ring-white" title="您在此節次已設私人遮罩"></span>
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          </div> <!-- /v-else: active group content -->
+
+        </div> <!-- /v-if="matcherSubTab === 'group'" -->
+
+      </section>
+
+      </div>
+
+    </main>
+
+    <!-- ============================================== -->
+    <!-- MODALS -->
+    <!-- ============================================== -->
+
+    <!-- Modal: 新增課程 (支援多時段/非相鄰時段) -->
+    <div v-if="showAddCourseModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between border-b pb-3">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-6 bg-blue-600 rounded-full"></span>
+            <h3 class="font-bold text-slate-900 text-lg">新增課程資訊</h3>
+          </div>
+          <button @click="showAddCourseModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+
+        <div class="space-y-4 text-xs overflow-y-auto pr-1 flex-1">
+          <!-- 課程基本資訊 -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">課程代碼 <span class="text-rose-500">*</span></label>
+              <input v-model="newCourse.course_code" placeholder="例: CS401" class="w-full border rounded-xl p-2.5 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition">
+            </div>
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">課程名稱 <span class="text-rose-500">*</span></label>
+              <input v-model="newCourse.name" placeholder="例: 雲端服務應用導論" class="w-full border rounded-xl p-2.5 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">授課教授</label>
+              <input v-model="newCourse.instructor" placeholder="例: 王教授" class="w-full border rounded-xl p-2.5 bg-slate-50 focus:bg-white outline-none transition">
+            </div>
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">課程代表色</label>
+              <div class="flex items-center gap-2 pt-1">
+                <input v-model="newCourse.color" type="color" class="w-10 h-8 rounded-lg cursor-pointer border border-slate-300">
+                <span class="font-mono text-slate-500 text-[11px]">{{ newCourse.color }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 上課時段清單 (支援多時段/不相鄰時段) -->
+          <div class="space-y-3 pt-2 border-t border-slate-100">
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="font-bold text-slate-800 flex items-center gap-1.5 text-sm">
+                  <i class="fa-regular fa-clock text-blue-600"></i> 上課時段清單
+                </label>
+                <p class="text-[11px] text-slate-400">可新增多個時段 (支援不同星期或同日不相鄰節次)</p>
+              </div>
+              <button @click="addNewSlot()" type="button" class="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-xl font-bold text-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-plus-circle"></i> 新增時段
+              </button>
+            </div>
+
+            <div class="space-y-3">
+              <div v-for="(slot, sIdx) in newCourse.time_slots" :key="sIdx"
+                   class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3 relative transition hover:border-slate-300">
+                
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="font-bold text-xs bg-blue-600 text-white px-2 py-0.5 rounded-md">
+                      時段 {{ sIdx + 1 }}
+                    </span>
+                    <span class="text-[11px] text-slate-500 font-mono">
+                      {{ getDayName(slot.day_of_week) }} {{ slot.start_time }} ~ {{ slot.end_time }}
+                    </span>
+                  </div>
+                  <button v-if="newCourse.time_slots.length > 1" @click="removeSlot(sIdx)" type="button"
+                          class="text-rose-500 hover:text-rose-700 text-xs font-semibold flex items-center gap-1 px-2 py-1 rounded hover:bg-rose-50 transition" title="刪除此時段">
+                    <i class="fa-solid fa-trash-can"></i> 刪除此時段
+                  </button>
+                </div>
+
+                <!-- 星期、起訖節次 -->
+                <div class="grid grid-cols-3 gap-2">
+                  <div>
+                    <label class="font-medium text-slate-600 block mb-1">星期</label>
+                    <select v-model.number="slot.day_of_week" class="w-full border rounded-xl p-2 bg-white text-xs">
+                      <option :value="1">週一</option>
+                      <option :value="2">週二</option>
+                      <option :value="3">週三</option>
+                      <option :value="4">週四</option>
+                      <option :value="5">週五</option>
+                      <option :value="6">週六</option>
+                      <option :value="7">週日</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="font-medium text-slate-600 block mb-1">開始節次</label>
+                    <select v-model="slot.start_period" @change="onSlotPeriodChange(slot)" class="w-full border rounded-xl p-2 bg-white font-mono text-xs">
+                      <option v-for="p in periods" :key="p.id" :value="p.id">{{ p.name }} ({{ p.start }})</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="font-medium text-slate-600 block mb-1">結束節次</label>
+                    <select v-model="slot.end_period" @change="onSlotPeriodChange(slot)" class="w-full border rounded-xl p-2 bg-white font-mono text-xs">
+                      <option v-for="p in periods" :key="p.id" :value="p.id">{{ p.name }} ({{ p.end }})</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 大樓、教室、樓層 -->
+                <div class="grid grid-cols-12 gap-2">
+                  <div class="col-span-5">
+                    <label class="font-medium text-slate-600 block mb-1">上課大樓</label>
+                    <select v-model="slot.building_id" class="w-full border rounded-xl p-2 bg-white text-xs">
+                      <option v-for="b in buildings" :key="b.id" :value="b.id">{{ b.name }} ({{ b.code }})</option>
+                    </select>
+                  </div>
+                  <div class="col-span-4">
+                    <label class="font-medium text-slate-600 block mb-1">教室編號</label>
+                    <input v-model="slot.classroom" placeholder="IB302" class="w-full border rounded-xl p-2 bg-white text-xs">
+                  </div>
+                  <div class="col-span-3">
+                    <label class="font-medium text-slate-600 block mb-1">樓層</label>
+                    <select v-model.number="slot.floor" class="w-full border rounded-xl p-2 bg-white font-mono text-xs">
+                      <option v-for="fl in 8" :key="fl" :value="fl">{{ fl }} 樓</option>
+                    </select>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t">
+          <button @click="showAddCourseModal = false" class="px-4 py-2 border rounded-xl text-xs font-semibold hover:bg-slate-50 transition">取消</button>
+          <button @click="submitAddCourse()" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow transition">確認新增</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: 課程時間衝堂提醒 -->
+    <div v-if="showConflictModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-amber-200">
+        <div class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-slate-900 text-base">課程時間衝堂提醒</h3>
+              <p class="text-[11px] text-slate-500">一個時段只能有一節課</p>
+            </div>
+          </div>
+          <button @click="closeConflictModal()" class="text-slate-400 hover:text-slate-600">
+            <i class="fa-solid fa-xmark text-lg"></i>
+          </button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <p class="text-slate-700 leading-relaxed">
+            您選擇的課程
+            <strong class="text-slate-900">「{{ conflictPendingPayload?.name }} ({{ conflictPendingPayload?.course_code }})」</strong>
+            時間上與課表中以下課程衝堂：
+          </p>
+
+          <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-3 space-y-2">
+            <div v-for="cf in conflictCourses" :key="cf.course_id" class="flex flex-col gap-0.5">
+              <div class="font-bold text-amber-950 flex items-center gap-1.5">
+                <span class="font-mono text-[11px] px-1.5 py-0.5 bg-amber-200/70 rounded">{{ cf.course_code }}</span>
+                <span>{{ cf.name }}</span>
+              </div>
+              <div class="text-[11px] text-amber-800 pl-1">
+                <i class="fa-regular fa-clock mr-1"></i>衝堂時段：{{ (cf.overlaps || []).join('、') }}
+              </div>
+            </div>
+          </div>
+
+          <p class="text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 leading-relaxed">
+            請先刪除課表上衝堂的課程，或是點選下方「<strong class="text-rose-600">直接覆蓋衝堂課程</strong>」來取代上一個選擇的課程。
+          </p>
+        </div>
+
+        <div class="flex flex-col sm:flex-row justify-end gap-2 pt-3 border-t border-slate-100">
+          <button @click="closeConflictModal()" :disabled="overwritingCourse" class="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition">
+            取消（先刪除舊課）
+          </button>
+          <button @click="confirmOverwriteCourse()" :disabled="overwritingCourse" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition flex items-center justify-center gap-1.5">
+            <i :class="overwritingCourse ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-arrows-rotate'"></i>
+            <span>{{ overwritingCourse ? '覆蓋處理中...' : '直接覆蓋衝堂課程' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: 新增行程 -->
+    <div v-if="showAddEventModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b pb-3">
+          <h3 class="font-bold text-slate-900 text-lg">新增行事曆事件</h3>
+          <button @click="showAddEventModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">事件標題</label>
+            <input v-model="newEvent.title" placeholder="例: 演算法小考" class="w-full border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">事件類別</label>
+            <select v-model="newEvent.event_type" class="w-full border rounded-xl p-2">
+              <option value="assignment">作業繳交死線</option>
+              <option value="exam">課堂考試/小考</option>
+              <option value="group_meeting">小組討論會議</option>
+              <option value="personal">個人待辦事項</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">開始時間</label>
+              <input v-model="newEvent.start_time" type="datetime-local" class="w-full border rounded-xl p-2">
+            </div>
+            <div>
+              <label class="font-bold text-slate-700 block mb-1">結束時間</label>
+              <input v-model="newEvent.end_time" type="datetime-local" class="w-full border rounded-xl p-2">
+            </div>
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">地點 / 大樓</label>
+            <div class="grid grid-cols-2 gap-2">
+              <select v-model="newEvent.building_id" class="border rounded-xl p-2">
+                <option value="">(非校內/線上)</option>
+                <option v-for="b in buildings" :key="b.id" :value="b.id">{{ b.name }}</option>
+              </select>
+              <input v-model="newEvent.location" placeholder="教室或詳細地點" class="border rounded-xl p-2">
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t">
+          <button @click="showAddEventModal = false" class="px-4 py-2 border rounded-xl text-xs font-semibold">取消</button>
+          <button @click="submitAddEvent()" class="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold">加入行事曆</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: 發布匿名提問 -->
+    <div v-if="showAddPostModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b pb-3">
+          <h3 class="font-bold text-slate-900 text-lg">發布匿名提問 / 公告</h3>
+          <button @click="showAddPostModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">發布看板</label>
+            <div class="font-bold text-blue-600 bg-blue-50 p-2 rounded-xl">
+              {{ currentCourseCode === 'CAMPUS_ALL' ? '🏛️ 全校綜合交流討論區' : currentCourseCode }}
+            </div>
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">匿名代稱</label>
+            <input v-model="newPost.author_alias" placeholder="例: 匿名小海豚" class="w-full border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">問題主旨</label>
+            <input v-model="newPost.title" placeholder="請簡述您的課堂提問..." class="w-full border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">問題詳情</label>
+            <textarea v-model="newPost.content" rows="4" placeholder="詳細說明遇到的困難或想與教授助教討論的事項..." class="w-full border rounded-xl p-2.5"></textarea>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t">
+          <button @click="showAddPostModal = false" class="px-4 py-2 border rounded-xl text-xs font-semibold">取消</button>
+          <button @click="submitAddPost()" class="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold">立即匿名發送</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: 創建小組 -->
+    <div v-if="showCreateGroupModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b pb-3">
+          <h3 class="font-bold text-slate-900 text-lg">創建專題小組</h3>
+          <button @click="showCreateGroupModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">小組名稱</label>
+            <input v-model="newGroup.name" placeholder="例: 雲端架構實務第 3 組" class="w-full border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">所屬課程</label>
+            <input v-model="newGroup.course_code" placeholder="例: CS401" class="w-full border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block mb-1">預估每次討論時長</label>
+            <select v-model.number="newGroup.meeting_duration_mins" class="w-full border rounded-xl p-2.5">
+              <option :value="30">30 分鐘</option>
+              <option :value="60">60 分鐘 (1 小時)</option>
+              <option :value="90">90 分鐘 (1.5 小時)</option>
+              <option :value="120">120 分鐘 (2 小時)</option>
+            </select>
+          </div>
+          <!-- 寄送邀請成員 (一位一欄，系統確認有這個人) -->
+          <div class="space-y-2 pt-2 border-t border-slate-100">
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
+                  <i class="fa-solid fa-user-plus text-blue-600"></i> 寄送加入邀請 (一位一欄)
+                </label>
+                <p class="text-[11px] text-slate-400">請輸入學生學號或姓名，系統將在送出時驗證是否存在該使用者</p>
+              </div>
+              <button @click="addInvitee()" type="button" class="px-2.5 py-1 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg font-bold text-xs flex items-center gap-1 transition">
+                <i class="fa-solid fa-plus"></i> 新增成員欄位
+              </button>
+            </div>
+
+            <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+              <div v-for="(inv, idx) in newGroup.invitees" :key="idx" class="flex items-center gap-2">
+                <div class="relative flex-1">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-2.5 text-slate-400 font-mono text-[11px]">
+                    {{ idx + 1 }}.
+                  </span>
+                  <input v-model="newGroup.invitees[idx]" placeholder="輸入組員學號 (例: testB)" class="w-full pl-7 pr-3 py-2 border rounded-xl bg-slate-50 focus:bg-white text-xs outline-none">
+                </div>
+                <button v-if="newGroup.invitees.length > 1" @click="removeInvitee(idx)" type="button" class="text-rose-400 hover:text-rose-600 p-2 transition" title="移除此欄">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- 可邀請測試人員快速點選標籤 -->
+            <div class="pt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <span class="text-slate-400">快速填入測試人員：</span>
+              <button v-for="tu in ['testA', 'testB', 'testC', 'testD']" :key="tu"
+                      type="button" @click="appendQuickInvitee(tu)"
+                      class="px-2 py-0.5 bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-700 rounded-md font-mono transition">
+                + {{ tu }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t">
+          <button @click="showCreateGroupModal = false" class="px-4 py-2 border rounded-xl text-xs font-semibold">取消</button>
+          <button @click="submitCreateGroup()" class="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold">確認創建並邀請</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+{% endraw %}
+
+  <!-- App Frontend JavaScript -->
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
